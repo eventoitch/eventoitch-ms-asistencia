@@ -6,10 +6,15 @@ import lombok.Getter;
 import lombok.NoArgsConstructor;
 import lombok.Setter;
 
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 
+/**
+ * Asistencia de una inscripcion a un dia del evento. Un evento de N dias genera N registros
+ * por inscripcion (uno por fecha).
+ */
 @Entity
-@Table(name = "asistencia", uniqueConstraints = @UniqueConstraint(columnNames = "inscripcionId"))
+@Table(name = "asistencia", uniqueConstraints = @UniqueConstraint(columnNames = {"inscripcionId", "fecha"}))
 @Getter
 @Setter
 @NoArgsConstructor
@@ -29,6 +34,10 @@ public class Asistencia {
 
     @Column(name = "estudianteId", nullable = false)
     private Long estudianteId;
+
+    /** Dia del evento al que corresponde este registro. */
+    @Column(name = "fecha", nullable = false)
+    private LocalDate fecha;
 
     @Column(name = "fechaHoraEntrada", nullable = false)
     private LocalDateTime fechaHoraEntrada;

@@ -7,6 +7,7 @@ import lombok.Getter;
 import lombok.NoArgsConstructor;
 import lombok.Setter;
 
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 
 @Builder
@@ -20,6 +21,7 @@ public class AsistenciaResponseDTO {
     private Long inscripcionId;
     private Long eventoId;
     private Long estudianteId;
+    private LocalDate fecha;
     private LocalDateTime fechaHoraEntrada;
     private MetodoValidacion metodoValidacion;
     private Boolean asistio;

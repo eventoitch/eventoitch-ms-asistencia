@@ -5,7 +5,9 @@ import lombok.Getter;
 import lombok.NoArgsConstructor;
 import lombok.Setter;
 
-/** DTO espejo de Eventos. */
+import java.util.List;
+
+/** DTO espejo de Eventos. agendas puede venir null si Agenda no responde. */
 @AllArgsConstructor
 @NoArgsConstructor
 @Getter
@@ -16,4 +18,5 @@ public class EventoDTO {
     private String titulo;
     private String estado;
     private Integer estatus;
+    private List<AgendaDTO> agendas;
 }

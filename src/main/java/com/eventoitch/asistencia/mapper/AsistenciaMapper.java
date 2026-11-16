@@ -14,6 +14,7 @@ public class AsistenciaMapper {
                 .inscripcionId(asistencia.getInscripcionId())
                 .eventoId(asistencia.getEventoId())
                 .estudianteId(asistencia.getEstudianteId())
+                .fecha(asistencia.getFecha())
                 .fechaHoraEntrada(asistencia.getFechaHoraEntrada())
                 .metodoValidacion(asistencia.getMetodoValidacion())
                 .asistio(asistencia.getAsistio())
