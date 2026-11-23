@@ -1,0 +1,6 @@
+target/
+.git/
+.gitignore
+sql/
+*.log
+hs_err_pid*.log
