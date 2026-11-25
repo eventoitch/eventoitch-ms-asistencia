@@ -6,6 +6,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
 
+import java.util.List;
 import java.util.Optional;
 
 /** Lee la tabla inscripciones de la BD de Inscripciones (solo lectura, consulta parametrizada). */
@@ -14,6 +15,8 @@ public class InscripcionDbRepository {
 
     private final JdbcTemplate jdbc;
     private final String sql;
+    private final String sqlPorEventoEstudiante;
+    private final String sqlInscritosPorEvento;
 
     public InscripcionDbRepository(@Qualifier("inscripcionesJdbcTemplate") JdbcTemplate jdbc,
                                    @Value("${externo.inscripciones.schema}") String schema) {
@@ -22,6 +25,11 @@ public class InscripcionDbRepository {
             throw new IllegalStateException("Nombre de schema invalido para Inscripciones: " + schema);
         }
         this.jdbc = jdbc;
+        this.sqlPorEventoEstudiante = "SELECT id, evento_id AS eventoId, estudiante_id AS estudianteId, estado FROM `"
+                + schema + "`.inscripciones WHERE evento_id = ? AND estudiante_id = ? "
+                + "ORDER BY (estado = 'INSCRITO') DESC, id DESC";
+        this.sqlInscritosPorEvento = "SELECT id, evento_id AS eventoId, estudiante_id AS estudianteId, estado FROM `"
+                + schema + "`.inscripciones WHERE evento_id = ? AND estado = 'INSCRITO' ORDER BY id";
         this.sql = "SELECT id, evento_id AS eventoId, estudiante_id AS estudianteId, estado FROM `"
                 + schema + "`.inscripciones WHERE id = ?";
     }
@@ -31,5 +39,21 @@ public class InscripcionDbRepository {
                 (rs, rowNum) -> new InscripcionDTO(rs.getLong("id"), rs.getLong("eventoId"),
                         rs.getLong("estudianteId"), rs.getString("estado")),
                 id).stream().findFirst();
+    }
+
+    /** Inscripciones vigentes (INSCRITO) de un evento. */
+    public List<InscripcionDTO> findInscritosByEvento(Long eventoId) {
+        return jdbc.query(sqlInscritosPorEvento,
+                (rs, rowNum) -> new InscripcionDTO(rs.getLong("id"), rs.getLong("eventoId"),
+                        rs.getLong("estudianteId"), rs.getString("estado")),
+                eventoId);
+    }
+
+    /** Inscripcion de un estudiante a un evento; si hay varias, prefiere la INSCRITO. */
+    public Optional<InscripcionDTO> findByEventoAndEstudiante(Long eventoId, Long estudianteId) {
+        return jdbc.query(sqlPorEventoEstudiante,
+                (rs, rowNum) -> new InscripcionDTO(rs.getLong("id"), rs.getLong("eventoId"),
+                        rs.getLong("estudianteId"), rs.getString("estado")),
+                eventoId, estudianteId).stream().findFirst();
     }
 }

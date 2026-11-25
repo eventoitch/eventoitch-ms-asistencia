@@ -6,6 +6,7 @@ import lombok.Getter;
 import lombok.NoArgsConstructor;
 import lombok.Setter;
 
+/** Body de ms-qr POST /api/v1/codigos-qr/validaciones: el texto leido del QR. */
 @Builder
 @AllArgsConstructor
 @NoArgsConstructor
@@ -13,6 +14,5 @@ import lombok.Setter;
 @Setter
 public class QrValidacionRequestDTO {
 
-    private Long inscripcionId;
-    private String codigoHash;
+    private String codigo;
 }

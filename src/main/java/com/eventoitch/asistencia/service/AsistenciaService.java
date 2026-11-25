@@ -18,6 +18,9 @@ public interface AsistenciaService {
 
     ResumenAsistenciaDTO getResumenEvento(Long eventoId);
 
+    /** Inscripciones vigentes del evento: los unicos que pueden registrar asistencia. */
+    List<com.eventoitch.asistencia.dto.InscripcionDTO> getInscritosEvento(Long eventoId);
+
     AsistenciaResponseDTO corregirAsistio(Long idAsistencia, boolean asistio);
 
     void delete(Long idAsistencia);

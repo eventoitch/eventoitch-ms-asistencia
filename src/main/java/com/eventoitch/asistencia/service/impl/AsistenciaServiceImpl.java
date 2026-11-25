@@ -40,10 +40,11 @@ public class AsistenciaServiceImpl implements AsistenciaService {
 
     @Override
     public AsistenciaResponseDTO registrar(AsistenciaRequestDTO request) {
-        log.info("Registrando asistencia de la inscripcion {} ({})", request.getInscripcionId(),
+        InscripcionDTO inscripcion = resolverInscripcion(request);
+        // A partir de aqui el request siempre lleva la inscripcion ya resuelta.
+        request.setInscripcionId(inscripcion.getId());
+        log.info("Registrando asistencia de la inscripcion {} ({})", inscripcion.getId(),
                 request.getMetodoValidacion());
-
-        InscripcionDTO inscripcion = getInscripcionOrThrow(request.getInscripcionId());
         if (!"INSCRITO".equalsIgnoreCase(inscripcion.getEstado())) {
             throw new ResponseStatusException(HttpStatus.CONFLICT,
                     "La inscripcion " + inscripcion.getId() + " esta " + inscripcion.getEstado()
@@ -51,12 +52,21 @@ public class AsistenciaServiceImpl implements AsistenciaService {
         }
         EventoDTO evento = validarEvento(inscripcion.getEventoId());
 
+        // Un registro por dia: se usa la fecha indicada (o hoy) y debe ser un dia del evento.
+        LocalDate dia = request.getFecha() != null ? request.getFecha() : LocalDate.now();
+        List<LocalDate> diasEvento = diasDelEvento(evento, dia);
+        if (!diasEvento.contains(dia)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "La fecha " + dia + " no es un dia del evento " + evento.getIdEvento() + " (dias: " + diasEvento + ")");
+        }
+
         List<Asistencia> previas = iAsistenciaRepository.findByInscripcionId(request.getInscripcionId());
         boolean yaRegistrada = previas.stream()
-                .anyMatch(a -> a.getEstatus() == 1 && Boolean.TRUE.equals(a.getAsistio()));
+                .anyMatch(a -> dia.equals(a.getFecha()) && a.getEstatus() == 1 && Boolean.TRUE.equals(a.getAsistio()));
         if (yaRegistrada) {
             throw new ResponseStatusException(HttpStatus.CONFLICT,
-                    "La asistencia de la inscripcion " + request.getInscripcionId() + " ya fue registrada");
+                    "La asistencia de la inscripcion " + request.getInscripcionId() + " del dia " + dia
+                            + " ya fue registrada");
         }
 
         // Se valida el QR al final para no marcarlo como usado si algo anterior falla.
@@ -64,27 +74,21 @@ public class AsistenciaServiceImpl implements AsistenciaService {
             validarQr(request);
         }
 
-        // Un evento de N dias genera N asistencias: una por cada fecha. Si ya existia el registro de
-        // un dia (dado de baja), se reactiva en lugar de duplicarlo.
-        LocalDateTime ahora = LocalDateTime.now();
-        List<Asistencia> aGuardar = new ArrayList<>();
-        for (LocalDate dia : diasDelEvento(evento)) {
-            Asistencia asistencia = previas.stream()
-                    .filter(p -> dia.equals(p.getFecha()))
-                    .findFirst()
-                    .orElseGet(Asistencia::new);
-            asistencia.setInscripcionId(inscripcion.getId());
-            asistencia.setEventoId(inscripcion.getEventoId());
-            asistencia.setEstudianteId(inscripcion.getEstudianteId());
-            asistencia.setFecha(dia);
-            asistencia.setFechaHoraEntrada(ahora);
-            asistencia.setMetodoValidacion(request.getMetodoValidacion());
-            asistencia.setAsistio(true);
-            asistencia.setEstatus(1);
-            aGuardar.add(asistencia);
-        }
-        // La respuesta devuelve el primer dia; los demas se consultan con GET evento/{id}.
-        return AsistenciaMapper.mapToAsistenciaResponseDTO(iAsistenciaRepository.saveAll(aGuardar).get(0));
+        // Solo se guarda el dia indicado. Si ya existia el registro de ese dia (dado de baja o
+        // corregido), se reutiliza en lugar de duplicarlo.
+        Asistencia asistencia = previas.stream()
+                .filter(p -> dia.equals(p.getFecha()))
+                .findFirst()
+                .orElseGet(Asistencia::new);
+        asistencia.setInscripcionId(inscripcion.getId());
+        asistencia.setEventoId(inscripcion.getEventoId());
+        asistencia.setEstudianteId(inscripcion.getEstudianteId());
+        asistencia.setFecha(dia);
+        asistencia.setFechaHoraEntrada(LocalDateTime.now());
+        asistencia.setMetodoValidacion(request.getMetodoValidacion());
+        asistencia.setAsistio(true);
+        asistencia.setEstatus(1);
+        return AsistenciaMapper.mapToAsistenciaResponseDTO(iAsistenciaRepository.save(asistencia));
     }
 
     // ---------------------------------------------------------------- consultas
@@ -112,6 +116,16 @@ public class AsistenciaServiceImpl implements AsistenciaService {
         return ResumenAsistenciaDTO.builder().eventoId(eventoId).totalAsistentes(total).build();
     }
 
+    @Override
+    public List<InscripcionDTO> getInscritosEvento(Long eventoId) {
+        try {
+            return inscripcionDbRepository.findInscritosByEvento(eventoId);
+        } catch (DataAccessException e) {
+            log.error("Error consultando la BD de Inscripciones: {}", e.getMessage());
+            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "La BD de Inscripciones no responde");
+        }
+    }
+
     // ---------------------------------------------------------------- correccion y baja
 
     @Override
@@ -137,6 +151,26 @@ public class AsistenciaServiceImpl implements AsistenciaService {
                 .filter(a -> a.getEstatus() == 1)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND,
                         "Asistencia no encontrada: " + idAsistencia));
+    }
+
+    /** Por inscripcionId, o por eventoId + estudianteId (la inscripcion se busca en la BD de Inscripciones). */
+    private InscripcionDTO resolverInscripcion(AsistenciaRequestDTO request) {
+        if (request.getInscripcionId() != null) {
+            return getInscripcionOrThrow(request.getInscripcionId());
+        }
+        if (request.getEventoId() == null || request.getEstudianteId() == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "Manda inscripcionId, o bien eventoId y estudianteId");
+        }
+        try {
+            return inscripcionDbRepository.findByEventoAndEstudiante(request.getEventoId(), request.getEstudianteId())
+                    .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND,
+                            "El estudiante " + request.getEstudianteId() + " no tiene inscripcion en el evento "
+                                    + request.getEventoId()));
+        } catch (DataAccessException e) {
+            log.error("Error consultando la BD de Inscripciones: {}", e.getMessage());
+            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "La BD de Inscripciones no responde");
+        }
     }
 
     private InscripcionDTO getInscripcionOrThrow(Long inscripcionId) {
@@ -169,9 +203,9 @@ public class AsistenciaServiceImpl implements AsistenciaService {
 
     /**
      * Dias en que se realiza el evento, tomados de sus agendas (fechaInicio..fechaFin).
-     * Si Agenda no responde o el evento no tiene programacion, se usa el dia actual.
+     * Si el evento no tiene programacion, se acepta el dia solicitado.
      */
-    private List<LocalDate> diasDelEvento(EventoDTO evento) {
+    private List<LocalDate> diasDelEvento(EventoDTO evento, LocalDate diaSolicitado) {
         Set<LocalDate> dias = new TreeSet<>();
         if (evento.getAgendas() != null) {
             for (AgendaDTO agenda : evento.getAgendas()) {
@@ -185,26 +219,50 @@ public class AsistenciaServiceImpl implements AsistenciaService {
             }
         }
         if (dias.isEmpty()) {
-            dias.add(LocalDate.now());
+            dias.add(diaSolicitado);
         }
         return new ArrayList<>(dias);
     }
 
+    /**
+     * Valida el codigo en ms-qr (POST api/v1/codigos-qr/validaciones). ms-qr lo marca como usado y responde
+     * a que inscripcion pertenece; aqui se comprueba que sea la que se esta registrando.
+     * Errores de ms-qr: 404 codigo inexistente -> 400; 409 usado/expirado/fuera de horario -> 409 con su mensaje.
+     */
     private void validarQr(AsistenciaRequestDTO request) {
         if (request.getCodigoHash() == null || request.getCodigoHash().isBlank()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "codigoHash es obligatorio con metodo QR");
         }
         QrValidacionResponseDTO respuesta;
         try {
-            respuesta = qrClient.validar(QrValidacionRequestDTO.builder()
-                    .inscripcionId(request.getInscripcionId()).codigoHash(request.getCodigoHash()).build());
+            respuesta = qrClient.validar(QrValidacionRequestDTO.builder().codigo(request.getCodigoHash().trim()).build());
+        } catch (FeignException.NotFound e) {
+            log.warn("QR rechazado (no existe) para la inscripcion {}", request.getInscripcionId());
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Codigo QR invalido: " + mensajeQr(e));
+        } catch (FeignException.Conflict e) {
+            log.warn("QR rechazado para la inscripcion {}: {}", request.getInscripcionId(), mensajeQr(e));
+            throw new ResponseStatusException(HttpStatus.CONFLICT, mensajeQr(e));
+        } catch (FeignException.BadRequest e) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Codigo QR invalido: " + mensajeQr(e));
         } catch (FeignException e) {
             log.error("Error consultando Codigo QR: {}", e.getMessage());
             throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "El servicio de Codigo QR no responde");
         }
-        if (respuesta == null || !respuesta.isValido()) {
-            log.warn("QR rechazado para la inscripcion {}", request.getInscripcionId());
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Codigo QR invalido, expirado o ya usado");
+        if (respuesta == null || !request.getInscripcionId().equals(respuesta.getInscripcionId())) {
+            log.warn("El QR pertenece a la inscripcion {}, no a la {}",
+                    respuesta == null ? null : respuesta.getInscripcionId(), request.getInscripcionId());
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "El codigo QR no corresponde a la inscripcion " + request.getInscripcionId());
+        }
+    }
+
+    /** Campo "mensaje" del error de ms-qr; si no se puede leer, el texto generico. */
+    private String mensajeQr(FeignException e) {
+        try {
+            return new com.fasterxml.jackson.databind.ObjectMapper().readTree(e.contentUTF8()).path("mensaje")
+                    .asText(e.getMessage());
+        } catch (Exception ex) {
+            return e.getMessage();
         }
     }
 }
