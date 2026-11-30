@@ -1,0 +1,38 @@
+# Blueprint de Render: despliega ms-asistencia con el Dockerfile. Los valores con "sync: false" se capturan en el panel.
+# Valores pensados para TiDB/MySQL. Para Supabase, agrega en el panel las variables de la opcion B de
+# .env.produccion.example.
+services:
+  - type: web
+    name: eventoitch-ms-asistencia
+    runtime: docker
+    plan: free
+    healthCheckPath: /actuator/health
+    envVars:
+      - key: JWT_SECRET
+        sync: false
+      - key: DB_HOST
+        sync: false
+      - key: DB_PORT
+        sync: false
+      - key: DB_USER
+        sync: false
+      - key: DB_PASSWORD
+        sync: false
+      - key: EVENTOS_URL
+        sync: false
+      - key: INSCRIPCIONES_URL
+        sync: false
+      - key: QR_URL
+        sync: false
+      - key: DB_SSL_MODE
+        value: "VERIFY_IDENTITY"
+      - key: DDL_AUTO
+        value: "validate"
+      - key: FEIGN_CONNECT_TIMEOUT
+        value: "10000"
+      - key: FEIGN_READ_TIMEOUT
+        value: "60000"
+      - key: EUREKA_ENABLED
+        value: "false"
+      - key: ZONA_HORARIA
+        value: "America/Mexico_City"

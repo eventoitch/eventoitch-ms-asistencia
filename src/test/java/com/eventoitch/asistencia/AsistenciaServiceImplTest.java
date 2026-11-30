@@ -1,7 +1,7 @@
 package com.eventoitch.asistencia;
 
 import com.eventoitch.asistencia.client.EventoClient;
-import com.eventoitch.asistencia.repository.InscripcionDbRepository;
+import com.eventoitch.asistencia.client.InscripcionClient;
 import com.eventoitch.asistencia.client.QrClient;
 import com.eventoitch.asistencia.dto.*;
 import com.eventoitch.asistencia.entity.Asistencia;
@@ -36,7 +36,7 @@ class AsistenciaServiceImplTest {
     @Mock
     private IAsistenciaRepository repository;
     @Mock
-    private InscripcionDbRepository inscripcionDbRepository;
+    private InscripcionClient inscripcionClient;
     @Mock
     private EventoClient eventoClient;
     @Mock
@@ -55,7 +55,7 @@ class AsistenciaServiceImplTest {
     /** El evento de prueba va de 10:00 a 12:00. */
     private void servicioALas(String hora) {
         Clock reloj = Clock.fixed(HOY.atTime(LocalTime.parse(hora)).atZone(ZONA).toInstant(), ZONA);
-        service = new AsistenciaServiceImpl(repository, inscripcionDbRepository, eventoClient, qrClient, reloj);
+        service = new AsistenciaServiceImpl(repository, inscripcionClient, eventoClient, qrClient, reloj);
     }
 
     private static AgendaDTO agenda(LocalDate inicio, LocalDate fin) {
@@ -77,7 +77,7 @@ class AsistenciaServiceImplTest {
     }
 
     private void inscripcionYEventoValidos(EventoDTO evento) {
-        when(inscripcionDbRepository.findById(1L)).thenReturn(java.util.Optional.of(new InscripcionDTO(1L, 5L, 9L, "INSCRITO")));
+        when(inscripcionClient.getInscripcionById(1L)).thenReturn(new InscripcionDTO(1L, 5L, 9L, "INSCRITO"));
         when(eventoClient.getEventoById(5L)).thenReturn(evento);
     }
 
@@ -271,7 +271,7 @@ class AsistenciaServiceImplTest {
 
     @Test
     void registrarConInscripcionCanceladaResponde409() {
-        when(inscripcionDbRepository.findById(1L)).thenReturn(java.util.Optional.of(new InscripcionDTO(1L, 5L, 9L, "CANCELADO")));
+        when(inscripcionClient.getInscripcionById(1L)).thenReturn(new InscripcionDTO(1L, 5L, 9L, "CANCELADO"));
 
         var ex = assertThrows(ResponseStatusException.class, () -> service.registrar(qr("abc")));
 
@@ -280,7 +280,7 @@ class AsistenciaServiceImplTest {
 
     @Test
     void registrarEnEventoCanceladoResponde409() {
-        when(inscripcionDbRepository.findById(1L)).thenReturn(java.util.Optional.of(new InscripcionDTO(1L, 5L, 9L, "INSCRITO")));
+        when(inscripcionClient.getInscripcionById(1L)).thenReturn(new InscripcionDTO(1L, 5L, 9L, "INSCRITO"));
         when(eventoClient.getEventoById(5L)).thenReturn(new EventoDTO(5L, "Torneo", "CANCELADO", 1, null, null, null));
 
         var ex = assertThrows(ResponseStatusException.class, () -> service.registrar(qr("abc")));
@@ -318,5 +318,30 @@ class AsistenciaServiceImplTest {
 
         assertEquals(3L, response.getIdAsistencia());
         assertEquals(1, response.getEstatus());
+    }
+
+    @Test
+    void porEventoYEstudiantePrefiereLaInscripcionVigente() {
+        when(inscripcionClient.getByEstudiante(9L)).thenReturn(List.of(
+                new InscripcionDTO(1L, 5L, 9L, "INSCRITO"), new InscripcionDTO(2L, 5L, 9L, "CANCELADO"),
+                new InscripcionDTO(3L, 6L, 9L, "INSCRITO")));
+        when(eventoClient.getEventoById(5L)).thenReturn(eventoDeUnDia());
+        when(repository.save(any(Asistencia.class))).thenAnswer(i -> i.getArgument(0));
+
+        var response = service.registrar(AsistenciaRequestDTO.builder().eventoId(5L).estudianteId(9L)
+                .metodoValidacion(MetodoValidacion.MANUAL).build());
+
+        assertEquals(1L, response.getInscripcionId());
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {403, 404, 500})
+    void erroresDeInscripcionesSeTraducen(int codigo) {
+        when(inscripcionClient.getInscripcionById(1L)).thenThrow(feignError(codigo, "x"));
+
+        var ex = assertThrows(ResponseStatusException.class, () -> service.registrar(manual()));
+
+        assertEquals(codigo == 500 ? 503 : codigo, ex.getStatusCode().value());
+        verify(repository, never()).save(any());
     }
 }

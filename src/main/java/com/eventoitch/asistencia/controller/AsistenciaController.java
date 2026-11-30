@@ -6,10 +6,10 @@ import com.eventoitch.asistencia.dto.ResumenAsistenciaDTO;
 import com.eventoitch.asistencia.service.AsistenciaService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
-import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
+import java.net.URI;
 import java.util.List;
 
 @RestController
@@ -21,7 +21,8 @@ public class AsistenciaController {
 
     @PostMapping("registrar")
     public ResponseEntity<AsistenciaResponseDTO> registrar(@Valid @RequestBody AsistenciaRequestDTO request) {
-        return ResponseEntity.status(HttpStatus.CREATED).body(asistenciaService.registrar(request));
+        AsistenciaResponseDTO creada = asistenciaService.registrar(request);
+        return ResponseEntity.created(URI.create("/api/asistencia/" + creada.getIdAsistencia())).body(creada);
     }
 
     @GetMapping("{idAsistencia}")

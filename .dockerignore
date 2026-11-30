@@ -4,3 +4,6 @@ target/
 sql/
 *.log
 hs_err_pid*.log
+db/
+.env.*
+render.yaml

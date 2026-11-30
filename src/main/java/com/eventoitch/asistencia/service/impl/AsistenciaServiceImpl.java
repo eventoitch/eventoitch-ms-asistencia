@@ -1,12 +1,12 @@
 package com.eventoitch.asistencia.service.impl;
 
 import com.eventoitch.asistencia.client.EventoClient;
+import com.eventoitch.asistencia.client.InscripcionClient;
 import com.eventoitch.asistencia.client.QrClient;
 import com.eventoitch.asistencia.dto.*;
 import com.eventoitch.asistencia.entity.Asistencia;
 import com.eventoitch.asistencia.entity.MetodoValidacion;
 import com.eventoitch.asistencia.mapper.AsistenciaMapper;
-import com.eventoitch.asistencia.repository.InscripcionDbRepository;
 import com.eventoitch.asistencia.repository.IAsistenciaRepository;
 import com.eventoitch.asistencia.service.AsistenciaService;
 import com.eventoitch.asistencia.service.AvanceAsistencia;
@@ -15,7 +15,6 @@ import feign.FeignException;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.context.annotation.Primary;
-import org.springframework.dao.DataAccessException;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.web.server.ResponseStatusException;
@@ -24,6 +23,7 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Function;
@@ -37,7 +37,7 @@ import java.util.stream.Collectors;
 public class AsistenciaServiceImpl implements AsistenciaService {
 
     private final IAsistenciaRepository iAsistenciaRepository;
-    private final InscripcionDbRepository inscripcionDbRepository;
+    private final InscripcionClient inscripcionClient;
     private final EventoClient eventoClient;
     private final QrClient qrClient;
     private final Clock reloj;
@@ -119,8 +119,8 @@ public class AsistenciaServiceImpl implements AsistenciaService {
 
     @Override
     public List<EventoEstudianteDTO> getByEstudiante(Long estudianteId) {
-        List<InscripcionDTO> inscripciones = consultarInscripciones(
-                () -> inscripcionDbRepository.findInscritasByEstudiante(estudianteId));
+        List<InscripcionDTO> inscripciones = soloInscritas(consultarInscripciones(
+                () -> inscripcionClient.getByEstudiante(estudianteId)));
         if (inscripciones.isEmpty()) {
             return List.of();
         }
@@ -160,8 +160,8 @@ public class AsistenciaServiceImpl implements AsistenciaService {
     public List<InscritoDetalleDTO> getInscritosEvento(Long eventoId) {
         EventoDTO evento = obtenerEvento(eventoId);
         exigirAgendaConsultada(evento);
-        List<InscripcionDTO> inscritos = consultarInscripciones(
-                () -> inscripcionDbRepository.findInscritosByEvento(eventoId));
+        List<InscripcionDTO> inscritos = soloInscritas(consultarInscripciones(
+                () -> inscripcionClient.getByEvento(eventoId)));
         // Una sola consulta para todo el evento (no una por alumno).
         Map<Long, List<Asistencia>> porInscripcion = iAsistenciaRepository.findByEventoIdAndEstatus(eventoId, 1)
                 .stream().collect(Collectors.groupingBy(Asistencia::getInscripcionId));
@@ -175,13 +175,23 @@ public class AsistenciaServiceImpl implements AsistenciaService {
         }).toList();
     }
 
-    private List<InscripcionDTO> consultarInscripciones(Supplier<List<InscripcionDTO>> consulta) {
+    /** Llama a la API de Inscripciones; un 403 se conserva porque lo decide ese servicio segun el rol. */
+    private <T> T consultarInscripciones(Supplier<T> consulta) {
         try {
             return consulta.get();
-        } catch (DataAccessException e) {
-            log.error("Error consultando la BD de Inscripciones: {}", e.getMessage());
-            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "La BD de Inscripciones no responde");
+        } catch (FeignException.Forbidden e) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Inscripciones no permite esta consulta a tu usuario");
+        } catch (FeignException.NotFound e) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Inscripcion no encontrada o cancelada");
+        } catch (FeignException e) {
+            log.error("Error consultando Inscripciones: {}", e.getMessage());
+            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "El servicio de Inscripciones no responde");
         }
+    }
+
+    private List<InscripcionDTO> soloInscritas(List<InscripcionDTO> inscripciones) {
+        return inscripciones.stream().filter(i -> "INSCRITO".equalsIgnoreCase(i.getEstado()))
+                .sorted(Comparator.comparing(InscripcionDTO::getId)).toList();
     }
 
     // ---------------------------------------------------------------- correccion y baja
@@ -211,35 +221,25 @@ public class AsistenciaServiceImpl implements AsistenciaService {
                         "Asistencia no encontrada: " + idAsistencia));
     }
 
-    /** Por inscripcionId, o por eventoId + estudianteId (la inscripcion se busca en la BD de Inscripciones). */
+    /** Por inscripcionId, o por eventoId + estudianteId (la inscripcion se busca entre las del estudiante). */
     private InscripcionDTO resolverInscripcion(AsistenciaRequestDTO request) {
         if (request.getInscripcionId() != null) {
-            return getInscripcionOrThrow(request.getInscripcionId());
+            return consultarInscripciones(() -> inscripcionClient.getInscripcionById(request.getInscripcionId()));
         }
         if (request.getEventoId() == null || request.getEstudianteId() == null) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
                     "Manda inscripcionId, o bien eventoId y estudianteId");
         }
-        try {
-            return inscripcionDbRepository.findByEventoAndEstudiante(request.getEventoId(), request.getEstudianteId())
-                    .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND,
-                            "El estudiante " + request.getEstudianteId() + " no tiene inscripcion en el evento "
-                                    + request.getEventoId()));
-        } catch (DataAccessException e) {
-            log.error("Error consultando la BD de Inscripciones: {}", e.getMessage());
-            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "La BD de Inscripciones no responde");
-        }
-    }
-
-    private InscripcionDTO getInscripcionOrThrow(Long inscripcionId) {
-        try {
-            return inscripcionDbRepository.findById(inscripcionId)
-                    .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND,
-                            "Inscripcion no encontrada: " + inscripcionId));
-        } catch (DataAccessException e) {
-            log.error("Error consultando la BD de Inscripciones: {}", e.getMessage());
-            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "La BD de Inscripciones no responde");
-        }
+        // Si hay varias del mismo evento se prefiere la INSCRITO y despues la mas reciente.
+        Comparator<InscripcionDTO> preferencia = Comparator
+                .comparing((InscripcionDTO i) -> "INSCRITO".equalsIgnoreCase(i.getEstado()))
+                .thenComparing(InscripcionDTO::getId);
+        return consultarInscripciones(() -> inscripcionClient.getByEstudiante(request.getEstudianteId())).stream()
+                .filter(i -> request.getEventoId().equals(i.getEventoId()))
+                .max(preferencia)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND,
+                        "El estudiante " + request.getEstudianteId() + " no tiene inscripcion en el evento "
+                                + request.getEventoId()));
     }
 
     private EventoDTO obtenerEvento(Long eventoId) {
