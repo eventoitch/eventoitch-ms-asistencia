@@ -9,6 +9,8 @@ import com.eventoitch.asistencia.mapper.AsistenciaMapper;
 import com.eventoitch.asistencia.repository.InscripcionDbRepository;
 import com.eventoitch.asistencia.repository.IAsistenciaRepository;
 import com.eventoitch.asistencia.service.AsistenciaService;
+import com.eventoitch.asistencia.service.AvanceAsistencia;
+import com.eventoitch.asistencia.service.AvanceAsistencia.Avance;
 import feign.FeignException;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -18,12 +20,15 @@ import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.web.server.ResponseStatusException;
 
+import java.time.Clock;
+import java.time.Duration;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
-import java.util.ArrayList;
 import java.util.List;
-import java.util.Set;
-import java.util.TreeSet;
+import java.util.Map;
+import java.util.function.Function;
+import java.util.function.Supplier;
+import java.util.stream.Collectors;
 
 @Primary
 @Slf4j
@@ -35,6 +40,10 @@ public class AsistenciaServiceImpl implements AsistenciaService {
     private final InscripcionDbRepository inscripcionDbRepository;
     private final EventoClient eventoClient;
     private final QrClient qrClient;
+    private final Clock reloj;
+
+    /** La asistencia manual abre este tiempo antes del inicio y cierra a la hora de fin de cada dia. */
+    private static final Duration ANTICIPACION_MANUAL = Duration.ofMinutes(30);
 
     // ---------------------------------------------------------------- Escenario 5: registro de asistencia
 
@@ -52,12 +61,16 @@ public class AsistenciaServiceImpl implements AsistenciaService {
         }
         EventoDTO evento = validarEvento(inscripcion.getEventoId());
 
-        // Un registro por dia: se usa la fecha indicada (o hoy) y debe ser un dia del evento.
-        LocalDate dia = request.getFecha() != null ? request.getFecha() : LocalDate.now();
-        List<LocalDate> diasEvento = diasDelEvento(evento, dia);
-        if (!diasEvento.contains(dia)) {
+        // Un registro por dia, y solo del dia en curso.
+        LocalDateTime ahora = LocalDateTime.now(reloj);
+        LocalDate dia = ahora.toLocalDate();
+        if (request.getFecha() != null && !request.getFecha().equals(dia)) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
-                    "La fecha " + dia + " no es un dia del evento " + evento.getIdEvento() + " (dias: " + diasEvento + ")");
+                    "Solo se registra la asistencia del dia en curso (" + dia + "), no la del " + request.getFecha());
+        }
+        List<AgendaDTO> agendasDelDia = agendasDelDia(evento, dia);
+        if (request.getMetodoValidacion() == MetodoValidacion.MANUAL) {
+            validarVentanaManual(agendasDelDia, ahora);
         }
 
         List<Asistencia> previas = iAsistenciaRepository.findByInscripcionId(request.getInscripcionId());
@@ -84,7 +97,7 @@ public class AsistenciaServiceImpl implements AsistenciaService {
         asistencia.setEventoId(inscripcion.getEventoId());
         asistencia.setEstudianteId(inscripcion.getEstudianteId());
         asistencia.setFecha(dia);
-        asistencia.setFechaHoraEntrada(LocalDateTime.now());
+        asistencia.setFechaHoraEntrada(ahora);
         asistencia.setMetodoValidacion(request.getMetodoValidacion());
         asistencia.setAsistio(true);
         asistencia.setEstatus(1);
@@ -105,9 +118,36 @@ public class AsistenciaServiceImpl implements AsistenciaService {
     }
 
     @Override
-    public List<AsistenciaResponseDTO> getByEstudiante(Long estudianteId) {
-        return iAsistenciaRepository.findByEstudianteIdAndEstatus(estudianteId, 1).stream()
-                .map(AsistenciaMapper::mapToAsistenciaResponseDTO).toList();
+    public List<EventoEstudianteDTO> getByEstudiante(Long estudianteId) {
+        List<InscripcionDTO> inscripciones = consultarInscripciones(
+                () -> inscripcionDbRepository.findInscritasByEstudiante(estudianteId));
+        if (inscripciones.isEmpty()) {
+            return List.of();
+        }
+        Map<Long, EventoDTO> eventos;
+        try {
+            eventos = eventoClient.buscar().stream()
+                    .collect(Collectors.toMap(EventoDTO::getIdEvento, Function.identity()));
+        } catch (FeignException e) {
+            log.error("Error consultando Eventos: {}", e.getMessage());
+            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "El servicio de Eventos no responde");
+        }
+        Map<Long, List<Asistencia>> porInscripcion = iAsistenciaRepository.findByEstudianteIdAndEstatus(estudianteId, 1)
+                .stream().collect(Collectors.groupingBy(Asistencia::getInscripcionId));
+        LocalDateTime ahora = LocalDateTime.now(reloj);
+        // Los eventos dados de baja no vienen en la lista de Eventos y se omiten.
+        return inscripciones.stream()
+                .filter(ins -> eventos.containsKey(ins.getEventoId()))
+                .map(ins -> {
+                    EventoDTO evento = eventos.get(ins.getEventoId());
+                    exigirAgendaConsultada(evento);
+                    Avance v = AvanceAsistencia.calcular(evento,
+                            porInscripcion.getOrDefault(ins.getId(), List.of()), ahora);
+                    return new EventoEstudianteDTO(ins.getId(), evento.getIdEvento(), evento.getTitulo(),
+                            evento.getCiclo(), evento.getEstado(), v.diasAsistidos(), v.diasDelEvento(),
+                            v.porcentaje(), v.porcentajeMinimo(), v.cumple(), v.definitivo(), v.dias());
+                })
+                .toList();
     }
 
     @Override
@@ -117,9 +157,27 @@ public class AsistenciaServiceImpl implements AsistenciaService {
     }
 
     @Override
-    public List<InscripcionDTO> getInscritosEvento(Long eventoId) {
+    public List<InscritoDetalleDTO> getInscritosEvento(Long eventoId) {
+        EventoDTO evento = obtenerEvento(eventoId);
+        exigirAgendaConsultada(evento);
+        List<InscripcionDTO> inscritos = consultarInscripciones(
+                () -> inscripcionDbRepository.findInscritosByEvento(eventoId));
+        // Una sola consulta para todo el evento (no una por alumno).
+        Map<Long, List<Asistencia>> porInscripcion = iAsistenciaRepository.findByEventoIdAndEstatus(eventoId, 1)
+                .stream().collect(Collectors.groupingBy(Asistencia::getInscripcionId));
+        LocalDateTime ahora = LocalDateTime.now(reloj);
+        return inscritos.stream().map(ins -> {
+            Avance v = AvanceAsistencia.calcular(evento,
+                    porInscripcion.getOrDefault(ins.getId(), List.of()), ahora);
+            return new InscritoDetalleDTO(ins.getId(), ins.getEventoId(), ins.getEstudianteId(), ins.getEstado(),
+                    v.diasAsistidos(), v.diasDelEvento(), v.porcentaje(), v.porcentajeMinimo(), v.cumple(),
+                    v.definitivo(), v.registros());
+        }).toList();
+    }
+
+    private List<InscripcionDTO> consultarInscripciones(Supplier<List<InscripcionDTO>> consulta) {
         try {
-            return inscripcionDbRepository.findInscritosByEvento(eventoId);
+            return consulta.get();
         } catch (DataAccessException e) {
             log.error("Error consultando la BD de Inscripciones: {}", e.getMessage());
             throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "La BD de Inscripciones no responde");
@@ -184,16 +242,27 @@ public class AsistenciaServiceImpl implements AsistenciaService {
         }
     }
 
-    private EventoDTO validarEvento(Long eventoId) {
-        EventoDTO evento;
+    private EventoDTO obtenerEvento(Long eventoId) {
         try {
-            evento = eventoClient.getEventoById(eventoId);
+            return eventoClient.getEventoById(eventoId);
         } catch (FeignException.NotFound e) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Evento no encontrado: " + eventoId);
         } catch (FeignException e) {
             log.error("Error consultando Eventos: {}", e.getMessage());
             throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "El servicio de Eventos no responde");
         }
+    }
+
+    /** agendas null significa que Eventos no pudo consultar Agenda: no se calcula nada con datos incompletos. */
+    private void exigirAgendaConsultada(EventoDTO evento) {
+        if (evento.getAgendas() == null) {
+            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE,
+                    "No se pudo consultar la agenda del evento " + evento.getIdEvento());
+        }
+    }
+
+    private EventoDTO validarEvento(Long eventoId) {
+        EventoDTO evento = obtenerEvento(eventoId);
         if ("CANCELADO".equals(evento.getEstado()) || "FINALIZADO".equals(evento.getEstado())) {
             throw new ResponseStatusException(HttpStatus.CONFLICT,
                     "El evento " + eventoId + " esta " + evento.getEstado() + ": no se registra asistencia");
@@ -202,26 +271,38 @@ public class AsistenciaServiceImpl implements AsistenciaService {
     }
 
     /**
-     * Dias en que se realiza el evento, tomados de sus agendas (fechaInicio..fechaFin).
-     * Si el evento no tiene programacion, se acepta el dia solicitado.
+     * Programaciones del evento que incluyen el dia. Sin la agenda no se puede validar, asi que se rechaza:
+     * agendas null significa que Eventos no pudo consultar Agenda.
      */
-    private List<LocalDate> diasDelEvento(EventoDTO evento, LocalDate diaSolicitado) {
-        Set<LocalDate> dias = new TreeSet<>();
-        if (evento.getAgendas() != null) {
-            for (AgendaDTO agenda : evento.getAgendas()) {
-                if (agenda.getFechaInicio() == null) {
-                    continue;
-                }
-                LocalDate fin = agenda.getFechaFin() != null ? agenda.getFechaFin() : agenda.getFechaInicio();
-                for (LocalDate dia = agenda.getFechaInicio(); !dia.isAfter(fin); dia = dia.plusDays(1)) {
-                    dias.add(dia);
-                }
-            }
+    private List<AgendaDTO> agendasDelDia(EventoDTO evento, LocalDate dia) {
+        exigirAgendaConsultada(evento);
+        if (evento.getAgendas().isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "El evento " + evento.getIdEvento() + " no tiene agenda: no se registra asistencia");
         }
-        if (dias.isEmpty()) {
-            dias.add(diaSolicitado);
+        List<AgendaDTO> delDia = evento.getAgendas().stream()
+                .filter(a -> a.getFechaInicio() != null && !dia.isBefore(a.getFechaInicio())
+                        && !dia.isAfter(a.getFechaFin() != null ? a.getFechaFin() : a.getFechaInicio()))
+                .toList();
+        if (delDia.isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "La fecha " + dia + " no es un dia del evento " + evento.getIdEvento());
         }
-        return new ArrayList<>(dias);
+        return delDia;
+    }
+
+    /** Abierta si la hora actual cae en [inicio - 30 min, fin] de alguna programacion del dia. */
+    private void validarVentanaManual(List<AgendaDTO> agendasDelDia, LocalDateTime ahora) {
+        LocalDate dia = ahora.toLocalDate();
+        boolean abierta = agendasDelDia.stream()
+                .filter(a -> a.getHoraInicio() != null && a.getHoraFin() != null)
+                .anyMatch(a -> !ahora.isBefore(dia.atTime(a.getHoraInicio()).minus(ANTICIPACION_MANUAL))
+                        && !ahora.isAfter(dia.atTime(a.getHoraFin())));
+        if (!abierta) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "La asistencia manual solo esta abierta desde " + ANTICIPACION_MANUAL.toMinutes()
+                            + " minutos antes del inicio hasta el fin del evento");
+        }
     }
 
     /**

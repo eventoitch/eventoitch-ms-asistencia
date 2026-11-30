@@ -29,6 +29,6 @@ public class AsistenciaRequestDTO {
     /** Obligatorio cuando el metodo es QR: el hash que viene en el codigo escaneado. */
     private String codigoHash;
 
-    /** Dia del evento al que corresponde la asistencia. Opcional: si no se manda, se usa hoy. */
+    /** Opcional. Solo se registra el dia en curso: si se manda otra fecha se rechaza. */
     private java.time.LocalDate fecha;
 }

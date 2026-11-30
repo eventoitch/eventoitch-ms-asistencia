@@ -14,12 +14,13 @@ public interface AsistenciaService {
 
     List<AsistenciaResponseDTO> getByEvento(Long eventoId);
 
-    List<AsistenciaResponseDTO> getByEstudiante(Long estudianteId);
+    /** Eventos donde esta inscrito, con su situacion por dia (aunque no tenga ningun registro). */
+    List<com.eventoitch.asistencia.dto.EventoEstudianteDTO> getByEstudiante(Long estudianteId);
 
     ResumenAsistenciaDTO getResumenEvento(Long eventoId);
 
-    /** Inscripciones vigentes del evento: los unicos que pueden registrar asistencia. */
-    List<com.eventoitch.asistencia.dto.InscripcionDTO> getInscritosEvento(Long eventoId);
+    /** Inscritos vigentes del evento con su avance hacia la constancia. */
+    List<com.eventoitch.asistencia.dto.InscritoDetalleDTO> getInscritosEvento(Long eventoId);
 
     AsistenciaResponseDTO corregirAsistio(Long idAsistencia, boolean asistio);
 
