@@ -11,13 +11,18 @@ import com.eventoitch.asistencia.service.impl.AsistenciaServiceImpl;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.server.ResponseStatusException;
 
+import java.time.Clock;
 import java.time.LocalDate;
+import java.time.LocalTime;
+import java.time.ZoneId;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -37,11 +42,24 @@ class AsistenciaServiceImplTest {
     @Mock
     private QrClient qrClient;
 
+    private static final ZoneId ZONA = ZoneId.of("America/Mexico_City");
+    private static final LocalDate HOY = LocalDate.of(2026, 11, 16);
+
     private AsistenciaServiceImpl service;
 
     @BeforeEach
     void setUp() {
-        service = new AsistenciaServiceImpl(repository, inscripcionDbRepository, eventoClient, qrClient);
+        servicioALas("10:00:00");
+    }
+
+    /** El evento de prueba va de 10:00 a 12:00. */
+    private void servicioALas(String hora) {
+        Clock reloj = Clock.fixed(HOY.atTime(LocalTime.parse(hora)).atZone(ZONA).toInstant(), ZONA);
+        service = new AsistenciaServiceImpl(repository, inscripcionDbRepository, eventoClient, qrClient, reloj);
+    }
+
+    private static AgendaDTO agenda(LocalDate inicio, LocalDate fin) {
+        return new AgendaDTO(1L, inicio, fin, LocalTime.of(10, 0), LocalTime.of(12, 0));
     }
 
     private AsistenciaRequestDTO qr(String hash) {
@@ -55,7 +73,7 @@ class AsistenciaServiceImplTest {
     /** Evento con una agenda de un solo dia (fechaFin null). */
     private EventoDTO eventoDeUnDia() {
         return new EventoDTO(5L, "Torneo", "PROGRAMADO", 1,
-                List.of(new AgendaDTO(1L, LocalDate.now(), null)));
+                List.of(agenda(HOY, null)), null, null);
     }
 
     private void inscripcionYEventoValidos(EventoDTO evento) {
@@ -75,35 +93,63 @@ class AsistenciaServiceImplTest {
         assertTrue(response.getAsistio());
         assertEquals(5L, response.getEventoId());
         assertEquals(9L, response.getEstudianteId());
-        assertEquals(LocalDate.now(), response.getFecha());
+        assertEquals(HOY, response.getFecha());
         assertNotNull(response.getFechaHoraEntrada());
     }
 
     @Test
-    void eventoDeTresDiasRegistraSoloElDiaIndicado() {
-        LocalDate inicio = LocalDate.of(2026, 11, 16);
-        EventoDTO evento = new EventoDTO(5L, "Torneo", "PROGRAMADO", 1,
-                List.of(new AgendaDTO(1L, inicio, inicio.plusDays(2))));
-        inscripcionYEventoValidos(evento);
-        when(repository.findByInscripcionId(1L)).thenReturn(List.of());
+    void eventoDeTresDiasRegistraSoloElDiaEnCurso() {
+        inscripcionYEventoValidos(new EventoDTO(5L, "Torneo", "PROGRAMADO", 1,
+                List.of(agenda(HOY.minusDays(1), HOY.plusDays(1))), null, null));
         when(repository.save(any(Asistencia.class))).thenAnswer(i -> i.getArgument(0));
-        AsistenciaRequestDTO req = manual();
-        req.setFecha(inicio);
 
-        service.registrar(req);
+        service.registrar(manual());
 
         ArgumentCaptor<Asistencia> captor = ArgumentCaptor.forClass(Asistencia.class);
         verify(repository, times(1)).save(captor.capture());
-        assertEquals(inicio, captor.getValue().getFecha());
+        assertEquals(HOY, captor.getValue().getFecha());
+        assertEquals(HOY.atTime(10, 0), captor.getValue().getFechaHoraEntrada());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"09:30:00", "11:00:00", "12:00:00"})
+    void manualDentroDeLaVentanaSeAcepta(String hora) {
+        servicioALas(hora);
+        inscripcionYEventoValidos(eventoDeUnDia());
+        when(repository.save(any(Asistencia.class))).thenAnswer(i -> i.getArgument(0));
+
+        assertTrue(service.registrar(manual()).getAsistio());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"09:29:59", "12:00:01"})
+    void manualFueraDeLaVentanaResponde409(String hora) {
+        servicioALas(hora);
+        inscripcionYEventoValidos(eventoDeUnDia());
+
+        var ex = assertThrows(ResponseStatusException.class, () -> service.registrar(manual()));
+
+        assertEquals(HttpStatus.CONFLICT, ex.getStatusCode());
+        verify(repository, never()).save(any());
     }
 
     @Test
-    void fechaFueraDelEventoResponde400() {
-        LocalDate inicio = LocalDate.of(2026, 11, 16);
+    void qrNoUsaLaVentanaManual() {
+        servicioALas("08:00:00");
+        inscripcionYEventoValidos(eventoDeUnDia());
+        when(qrClient.validar(any())).thenReturn(new QrValidacionResponseDTO(7L, 1L, 9L, java.time.Instant.now()));
+        when(repository.save(any(Asistencia.class))).thenAnswer(i -> i.getArgument(0));
+
+        assertTrue(service.registrar(qr("abc")).getAsistio());
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {-1, 1})
+    void fechaDistintaDeHoyResponde400(int diferencia) {
         inscripcionYEventoValidos(new EventoDTO(5L, "Torneo", "PROGRAMADO", 1,
-                List.of(new AgendaDTO(1L, inicio, inicio.plusDays(2)))));
+                List.of(agenda(HOY.minusDays(1), HOY.plusDays(1))), null, null));
         AsistenciaRequestDTO req = manual();
-        req.setFecha(inicio.plusDays(5));
+        req.setFecha(HOY.plusDays(diferencia));
 
         var ex = assertThrows(ResponseStatusException.class, () -> service.registrar(req));
 
@@ -112,34 +158,49 @@ class AsistenciaServiceImplTest {
     }
 
     @Test
-    void otroDiaDelMismoEventoSePuedeRegistrar() {
-        LocalDate inicio = LocalDate.of(2026, 11, 16);
+    void hoyFueraDelEventoResponde400() {
         inscripcionYEventoValidos(new EventoDTO(5L, "Torneo", "PROGRAMADO", 1,
-                List.of(new AgendaDTO(1L, inicio, inicio.plusDays(2)))));
-        Asistencia dia1 = new Asistencia();
-        dia1.setEstatus(1);
-        dia1.setAsistio(true);
-        dia1.setFecha(inicio);
-        when(repository.findByInscripcionId(1L)).thenReturn(List.of(dia1));
-        when(repository.save(any(Asistencia.class))).thenAnswer(i -> i.getArgument(0));
-        AsistenciaRequestDTO req = manual();
-        req.setFecha(inicio.plusDays(1));
+                List.of(agenda(HOY.plusDays(1), HOY.plusDays(3))), null, null));
 
-        var response = service.registrar(req);
+        var ex = assertThrows(ResponseStatusException.class, () -> service.registrar(manual()));
 
-        assertEquals(inicio.plusDays(1), response.getFecha());
+        assertEquals(HttpStatus.BAD_REQUEST, ex.getStatusCode());
+        verify(repository, never()).save(any());
     }
 
     @Test
-    void eventoSinAgendaUsaElDiaActual() {
-        inscripcionYEventoValidos(new EventoDTO(5L, "Torneo", "PROGRAMADO", 1, null));
+    void otroDiaDelMismoEventoSePuedeRegistrar() {
+        inscripcionYEventoValidos(new EventoDTO(5L, "Torneo", "PROGRAMADO", 1,
+                List.of(agenda(HOY.minusDays(1), HOY.plusDays(1))), null, null));
+        Asistencia ayer = new Asistencia();
+        ayer.setEstatus(1);
+        ayer.setAsistio(true);
+        ayer.setFecha(HOY.minusDays(1));
+        when(repository.findByInscripcionId(1L)).thenReturn(List.of(ayer));
         when(repository.save(any(Asistencia.class))).thenAnswer(i -> i.getArgument(0));
 
-        service.registrar(manual());
+        assertEquals(HOY, service.registrar(manual()).getFecha());
+    }
 
-        ArgumentCaptor<Asistencia> captor = ArgumentCaptor.forClass(Asistencia.class);
-        verify(repository).save(captor.capture());
-        assertEquals(LocalDate.now(), captor.getValue().getFecha());
+    @Test
+    void sinRespuestaDeAgendaResponde503YNoConsumeElQr() {
+        inscripcionYEventoValidos(new EventoDTO(5L, "Torneo", "PROGRAMADO", 1, null, null, null));
+
+        var ex = assertThrows(ResponseStatusException.class, () -> service.registrar(qr("abc")));
+
+        assertEquals(HttpStatus.SERVICE_UNAVAILABLE, ex.getStatusCode());
+        verifyNoInteractions(qrClient);
+        verify(repository, never()).save(any());
+    }
+
+    @Test
+    void eventoSinAgendaResponde409() {
+        inscripcionYEventoValidos(new EventoDTO(5L, "Torneo", "PROGRAMADO", 1, List.of(), null, null));
+
+        var ex = assertThrows(ResponseStatusException.class, () -> service.registrar(manual()));
+
+        assertEquals(HttpStatus.CONFLICT, ex.getStatusCode());
+        verify(repository, never()).save(any());
     }
 
     @Test
@@ -220,7 +281,7 @@ class AsistenciaServiceImplTest {
     @Test
     void registrarEnEventoCanceladoResponde409() {
         when(inscripcionDbRepository.findById(1L)).thenReturn(java.util.Optional.of(new InscripcionDTO(1L, 5L, 9L, "INSCRITO")));
-        when(eventoClient.getEventoById(5L)).thenReturn(new EventoDTO(5L, "Torneo", "CANCELADO", 1, null));
+        when(eventoClient.getEventoById(5L)).thenReturn(new EventoDTO(5L, "Torneo", "CANCELADO", 1, null, null, null));
 
         var ex = assertThrows(ResponseStatusException.class, () -> service.registrar(qr("abc")));
 
@@ -233,7 +294,7 @@ class AsistenciaServiceImplTest {
         Asistencia previa = new Asistencia();
         previa.setEstatus(1);
         previa.setAsistio(true);
-        previa.setFecha(LocalDate.now());
+        previa.setFecha(HOY);
         when(repository.findByInscripcionId(1L)).thenReturn(List.of(previa));
 
         var ex = assertThrows(ResponseStatusException.class, () -> service.registrar(qr("abc")));
@@ -248,7 +309,7 @@ class AsistenciaServiceImplTest {
         Asistencia baja = new Asistencia();
         baja.setIdAsistencia(3L);
         baja.setEstatus(0);
-        baja.setFecha(LocalDate.now());
+        baja.setFecha(HOY);
         when(repository.findByInscripcionId(1L)).thenReturn(List.of(baja));
         when(qrClient.validar(any())).thenReturn(new QrValidacionResponseDTO(7L, 1L, 9L, java.time.Instant.now()));
         when(repository.save(any(Asistencia.class))).thenAnswer(i -> i.getArgument(0));

@@ -17,6 +17,7 @@ public class InscripcionDbRepository {
     private final String sql;
     private final String sqlPorEventoEstudiante;
     private final String sqlInscritosPorEvento;
+    private final String sqlInscritasPorEstudiante;
 
     public InscripcionDbRepository(@Qualifier("inscripcionesJdbcTemplate") JdbcTemplate jdbc,
                                    @Value("${externo.inscripciones.schema}") String schema) {
@@ -30,6 +31,8 @@ public class InscripcionDbRepository {
                 + "ORDER BY (estado = 'INSCRITO') DESC, id DESC";
         this.sqlInscritosPorEvento = "SELECT id, evento_id AS eventoId, estudiante_id AS estudianteId, estado FROM `"
                 + schema + "`.inscripciones WHERE evento_id = ? AND estado = 'INSCRITO' ORDER BY id";
+        this.sqlInscritasPorEstudiante = "SELECT id, evento_id AS eventoId, estudiante_id AS estudianteId, estado FROM `"
+                + schema + "`.inscripciones WHERE estudiante_id = ? AND estado = 'INSCRITO' ORDER BY id";
         this.sql = "SELECT id, evento_id AS eventoId, estudiante_id AS estudianteId, estado FROM `"
                 + schema + "`.inscripciones WHERE id = ?";
     }
@@ -47,6 +50,14 @@ public class InscripcionDbRepository {
                 (rs, rowNum) -> new InscripcionDTO(rs.getLong("id"), rs.getLong("eventoId"),
                         rs.getLong("estudianteId"), rs.getString("estado")),
                 eventoId);
+    }
+
+    /** Inscripciones vigentes (INSCRITO) de un estudiante. */
+    public List<InscripcionDTO> findInscritasByEstudiante(Long estudianteId) {
+        return jdbc.query(sqlInscritasPorEstudiante,
+                (rs, rowNum) -> new InscripcionDTO(rs.getLong("id"), rs.getLong("eventoId"),
+                        rs.getLong("estudianteId"), rs.getString("estado")),
+                estudianteId);
     }
 
     /** Inscripcion de un estudiante a un evento; si hay varias, prefiere la INSCRITO. */

@@ -40,12 +40,12 @@ public class AsistenciaController {
     }
 
     @GetMapping("evento/{eventoId}/inscritos")
-    public ResponseEntity<List<com.eventoitch.asistencia.dto.InscripcionDTO>> getInscritos(@PathVariable Long eventoId) {
+    public ResponseEntity<List<com.eventoitch.asistencia.dto.InscritoDetalleDTO>> getInscritos(@PathVariable Long eventoId) {
         return ResponseEntity.ok(asistenciaService.getInscritosEvento(eventoId));
     }
 
     @GetMapping("estudiante/{estudianteId}")
-    public ResponseEntity<List<AsistenciaResponseDTO>> getByEstudiante(@PathVariable Long estudianteId) {
+    public ResponseEntity<List<com.eventoitch.asistencia.dto.EventoEstudianteDTO>> getByEstudiante(@PathVariable Long estudianteId) {
         return ResponseEntity.ok(asistenciaService.getByEstudiante(estudianteId));
     }
 

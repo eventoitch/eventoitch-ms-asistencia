@@ -19,4 +19,7 @@ public class EventoDTO {
     private String estado;
     private Integer estatus;
     private List<AgendaDTO> agendas;
+    /** Null = automatico segun la duracion. */
+    private Integer porcentajeAsistenciaMinimo;
+    private String ciclo;
 }
