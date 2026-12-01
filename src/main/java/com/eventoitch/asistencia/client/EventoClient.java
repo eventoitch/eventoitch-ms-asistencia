@@ -6,7 +6,7 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import java.util.List;
 
-@FeignClient(name = "eventos", url = "${eventos.service.url:}")
+@FeignClient(name = "ms-eventos", url = "${eventos.service.url:}")
 public interface EventoClient {
 
     @GetMapping(value = "api/evento/{idEvento}")

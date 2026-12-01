@@ -15,5 +15,6 @@ COPY --from=build /build/target/ms-asistencia-0.0.1-SNAPSHOT.jar app.jar
 USER appuser
 EXPOSE 8085
 # Todo lo que cambia entre entornos (BD, URLs, Eureka) entra por variables de entorno.
-ENV JAVA_OPTS="-XX:MaxRAMPercentage=75"
+# Ajustado para instancias de 512 MB: deja memoria fuera del heap
+ENV JAVA_OPTS="-XX:MaxRAMPercentage=50 -XX:+UseSerialGC -Xss512k"
 ENTRYPOINT ["sh", "-c", "exec java $JAVA_OPTS -jar /app/app.jar"]

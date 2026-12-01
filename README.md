@@ -16,12 +16,13 @@ La asistencia se guarda **por día**: un evento de 3 días genera hasta 3 regist
 
 | Origen | Cómo se consulta | Para qué |
 |---|---|---|
-| Inscripciones | **Lectura directa de su BD** (tabla `inscripciones`), no por HTTP | Saber quién está inscrito |
+| Inscripciones | `GET /api/inscripciones/{id}`, `/estudiante/{id}` y `/evento/{id}` | Saber quién está inscrito |
 | [ms-eventos](https://github.com/eventoitch/eventoitch-ms-eventos) | `GET /api/evento/{id}` y `GET /api/evento/buscar` | Estado, agendas y porcentaje mínimo |
 | QR (`ms-qr`) | `POST /api/v1/codigos-qr/validaciones` | Validar el código y marcarlo como usado |
 
 - No llama a Agenda: recibe las fechas **a través de Eventos**. Si Eventos devuelve `agendas: null`, el registro y los cálculos de avance responden `503`.
-- La lectura de Inscripciones usa estas columnas: `id`, `evento_id`, `estudiante_id` y `estado`. Si ese equipo cambia el esquema, este servicio deja de funcionar.
+- **No accede a bases de datos de otros servicios.** Los permisos los decide Inscripciones con el token del usuario: `/evento/{id}` (lo usa `evento/{id}/inscritos`) solo admite ORGANIZADOR o ADMINISTRADOR; las otras dos admiten además al propio estudiante. Su `403` se devuelve tal cual.
+- Una inscripción cancelada consultada por id responde `404`.
 - El endpoint de resumen está pensado para el servicio de **Reportes**.
 - Las llamadas HTTP reenvían el header `Authorization`, con 3 segundos de tiempo límite.
 
@@ -217,9 +218,12 @@ Borrado lógico (`estatus = 0`).
 | `401` | Falta el token, es inválido, expiró o no es `ACCESS` |
 | `404` | Asistencia, inscripción o evento inexistente |
 | `409` | Inscripción no vigente, evento cerrado o sin agenda, fuera del horario manual, registro repetido, o QR usado, expirado o de otra inscripción |
-| `503` | No responde Eventos, QR o la BD de Inscripciones, o no se pudo consultar la agenda |
+| `503` | No responde Eventos, QR o Inscripciones, o no se pudo consultar la agenda |
+| `403` | Inscripciones no permite la consulta a ese usuario |
 
-Los errores de seguridad (`401`, `403`) traen `timestamp`, `status`, `error`, `mensaje`, `ruta` y `detalles`. Los demás usan el formato de Spring Boot, donde el texto viene en `message`.
+Todos los errores usan el formato común: `timestamp`, `status`, `error`, `mensaje`, `ruta` y `detalles`. En los errores de validación del cuerpo, `detalles` lista `campo` y `mensaje`.
+
+`GET /actuator/health` y `GET /actuator/info` no piden token.
 
 ## Cómo ejecutarlo
 
@@ -227,8 +231,7 @@ Los errores de seguridad (`401`, `403`) traen `timestamp`, `status`, `error`, `m
 
 - JDK 17 (o Docker).
 - Un servidor MySQL, MariaDB o TiDB. La base `asistenciaITCH` se crea sola si el usuario tiene permiso.
-- Acceso de **lectura** a la BD de Inscripciones.
-- Eventos y Agenda activos para registrar. QR activo para el método `QR`.
+- Inscripciones, Eventos y Agenda activos para registrar. QR activo para el método `QR`.
 
 ### Variables de entorno
 
@@ -238,11 +241,9 @@ Los errores de seguridad (`401`, `403`) traen `timestamp`, `status`, `error`, `m
 | `DB_HOST` / `DB_PORT` | `localhost` / `3306` | Base de datos propia |
 | `DB_USER` / `DB_PASSWORD` | `root` / vacío | Credenciales |
 | `DB_SSL_MODE` | `PREFERRED` | En TiDB Cloud, `VERIFY_IDENTITY` |
-| `INSCRIPCIONES_DB_HOST`, `_PORT`, `_USER`, `_PASSWORD`, `_SSL_MODE` | Los valores de `DB_*` | Conexión a la BD de Inscripciones |
-| `INSCRIPCIONES_DB_SCHEMA` | `inscripcionestpw` | Esquema de Inscripciones |
 | `EVENTOS_URL` | `http://localhost:8083` | URL de Eventos |
 | `QR_URL` | vacío (busca `ms-qr` en Eureka) | URL de QR. Sin Eureka, defínela para usar QR |
-| `INSCRIPCIONES_URL` | `http://localhost:8087` | No se usa en el flujo actual |
+| `INSCRIPCIONES_URL` | `http://localhost:8087` | URL de Inscripciones |
 | `ZONA_HORARIA` | `America/Mexico_City` | Día en curso y horario manual |
 | `EUREKA_ENABLED` | `false` | `true` para registrarse en Eureka |
 | `EUREKA_URL` | `http://localhost:8761/eureka/` | Servidor Eureka |
@@ -252,7 +253,7 @@ Spring Boot **no carga `.env` automáticamente**. Exporta las variables en tu te
 
 Para producción, consulta `.env.produccion.example` y **reemplaza todos los valores `<...>`**. Ahí algunos comentarios están en la misma línea que el valor. Si usas el archivo con `docker --env-file`, quítalos, porque Docker los toma como parte del valor.
 
-> **Cuidado con Eureka:** si `EVENTOS_URL` está vacía, el servicio busca `eventos`, pero en el código actual Eventos se registra como `ms-eventos`. Como no coinciden, mantén `EVENTOS_URL` definida.
+> **Eureka:** si una URL queda vacía, el servicio busca `ms-eventos`, `inscripciones` o `ms-qr`. Para usar Eureka con las que tienen valor por defecto, define la variable vacía (`EVENTOS_URL=`).
 
 ### Migración de la base de datos
 
@@ -282,6 +283,7 @@ export JWT_SECRET='<secreto-del-equipo>' DB_HOST='<host>' DB_PORT='<puerto>' DB_
 docker run --rm -p 8085:8085 \
   -e JWT_SECRET -e DB_HOST -e DB_PORT -e DB_USER -e DB_PASSWORD \
   -e EVENTOS_URL='http://<host-eventos>:8083' \
+  -e INSCRIPCIONES_URL='http://<host-inscripciones>:<puerto>' \
   -e QR_URL='http://<host-qr>:<puerto>' \
   eventoitch/ms-asistencia
 ```
@@ -300,6 +302,10 @@ Dentro del contenedor, `localhost` es el propio contenedor. Usa la IP o el nombr
 curl -H "Authorization: Bearer $TOKEN" http://localhost:8085/api/asistencia/evento/5/resumen
 ```
 
+## Despliegue
+
+Ver [DESPLIEGUE.md](DESPLIEGUE.md). Funciona con MySQL, MariaDB o TiDB (por defecto) y con PostgreSQL (`SPRING_PROFILES_ACTIVE=postgres`). Variables de hosting: [.env.produccion.example](.env.produccion.example). El puerto se toma de `PORT`; el SQL se imprime solo con `SHOW_SQL=true`.
+
 ## Estructura del código
 
 Dentro de `src/main/java/com/eventoitch/asistencia/`:
@@ -308,12 +314,12 @@ Dentro de `src/main/java/com/eventoitch/asistencia/`:
 |---|---|
 | `controller` | Endpoints REST |
 | `service` | Reglas de registro (`AsistenciaServiceImpl`) y cálculo de constancia (`AvanceAsistencia`) |
-| `repository`, `entity` | Persistencia propia y lectura de Inscripciones |
+| `repository`, `entity` | Persistencia propia |
 | `dto`, `mapper` | Datos de entrada y salida |
-| `client` | Clientes Feign (`InscripcionClient` no se usa actualmente) |
+| `client` | Clientes Feign hacia otros servicios |
 | `security` | Validación del JWT |
 | `config`, `exception` | Configuración y errores de seguridad |
 
 ## Notas
 
-- `ddl-auto=update` modifica el esquema al arrancar y `show-sql=true` imprime las consultas. Revisa ambos si usas una BD compartida.
+- `DDL_AUTO` es `update` por defecto y modifica el esquema al arrancar; en producción usa `validate`.
