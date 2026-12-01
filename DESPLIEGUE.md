@@ -1,6 +1,7 @@
 # Despliegue de ms-asistencia
 
-Destino: Render, con **Docker**, según la distribución de ejemplo del documento del proyecto.
+Publicado en **Render** con **Docker**, según la distribución de ejemplo del documento del proyecto:
+https://eventoitch-ms-asistencia.onrender.com
 
 ## 1. Base de datos
 
@@ -14,7 +15,7 @@ Cada servicio usa su propia base (MySQL) o esquema (PostgreSQL) con **su propio 
 - Si la base **ya tiene las tablas**, ejecuta solo lo que crea el usuario y no ejecutes el script de tablas.
 - **TiDB Cloud:** el usuario lleva el prefijo del clúster (`<prefijo>.ms_asistencia`), también en `CREATE USER` y `GRANT`.
 - **Supabase:** usa la conexión **Session pooler** (puerto 5432, funciona por IPv4), no la *Transaction pooler* (6543). El usuario es `ms_asistencia.<ref-del-proyecto>`. No agregues estos esquemas a los expuestos por su Data API.
-- Los scripts se probaron en MariaDB 11 y PostgreSQL 17 locales, **no en TiDB ni en Supabase**.
+- Los scripts se probaron en MariaDB 11 y PostgreSQL 17 locales. **Producción usa TiDB Cloud** sobre tablas que ya existían: se creó el usuario `<prefijo>.ms_asistencia` y se aplicaron solo los cambios de esquema faltantes; el script completo de tablas no se ha ejecutado desde cero en TiDB. En Supabase no se ha probado.
 - Cambiar de motor **no copia los datos** existentes.
 
 Si vas a reutilizar una tabla `asistencia` anterior al registro por día, ejecuta antes `sql/migracion_asistencia_por_dia.sql`.
@@ -23,7 +24,7 @@ Si vas a reutilizar una tabla `asistencia` anterior al registro por día, ejecut
 
 Las plataformas despliegan desde GitHub: los cambios deben estar en la rama que elijas.
 
-1. En Render: **New → Blueprint** y elige este repo (lee `render.yaml`). El repo es privado de la organización: un administrador debe autorizar a Render en GitHub.
+1. En Render: **New → Blueprint** y elige este repo (lee `render.yaml`). El repo es privado de la organización: un administrador debe autorizar a Render en GitHub (en la página de instalación de la app de Render, elige la organización y **Only select repositories**).
 2. Captura los valores que pide el panel (ver `.env.produccion.example`).
 3. Render construye la imagen con el `Dockerfile` y asigna `PORT`; el servicio lo usa solo.
 
@@ -36,7 +37,7 @@ curl https://<dominio>/actuator/health      # {"status":"UP"}
 curl -i https://<dominio>/api/asistencia/1    # 401 sin token
 ```
 
-Después, con un access token real, prueba un endpoint y su integración con los demás servicios.
+Después prueba las consultas con la colección de [`postman/`](postman/) (ver el README) y la integración con los demás servicios.
 
 ## 4. Antes de la presentación
 

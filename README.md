@@ -12,6 +12,24 @@ La asistencia se guarda **por día**: un evento de 3 días genera hasta 3 regist
 | Base de datos | `asistenciaITCH` (MySQL, MariaDB o TiDB) |
 | Stack | Java 17, Spring Boot 4.1.1, Spring Cloud 2025.1.3, JPA, OpenFeign, Eureka |
 
+## Producción
+
+| Dato | Valor |
+|---|---|
+| URL | `https://eventoitch-ms-asistencia.onrender.com` |
+| Estado | [`/actuator/health`](https://eventoitch-ms-asistencia.onrender.com/actuator/health) |
+| Plataforma | Render (plan Free) |
+| Docker | **Docker** (`Dockerfile` y `render.yaml`) |
+| Publicación | Render construye la imagen desde GitHub (Blueprint en la rama `main`). |
+| Base de datos | TiDB Cloud, `asistenciaITCH`, con usuario propio (solo `SELECT`, `INSERT`, `UPDATE`, `DELETE`) y `DDL_AUTO=validate` |
+| Registro en Eureka | Apagado (`EUREKA_ENABLED=false`): el equipo aún no publica el servidor |
+
+**Comprobado el 30-nov-2026:** `health` responde `UP`, sin token responde `401` y, con un token de prueba firmado con `JWT_SECRET`, las consultas leen la base de datos. No se han probado en producción las operaciones que crean o cambian datos.
+
+**Pendiente:** Faltan las URL reales de **Inscripciones y QR**: registrar asistencia y calcular avances todavía no funciona en producción. **Constancias** aún espera el formato anterior de `/api/asistencia/estudiante/{id}`.
+
+El servicio se duerme tras 15 minutos sin tráfico; la primera petición puede tardar varios minutos. Antes de una demostración, abre `/actuator/health` con unos minutos de anticipación.
+
 ## Cómo se relaciona con los otros servicios
 
 | Origen | Cómo se consulta | Para qué |
@@ -24,7 +42,7 @@ La asistencia se guarda **por día**: un evento de 3 días genera hasta 3 regist
 - **No accede a bases de datos de otros servicios.** Los permisos los decide Inscripciones con el token del usuario: `/evento/{id}` (lo usa `evento/{id}/inscritos`) solo admite ORGANIZADOR o ADMINISTRADOR; las otras dos admiten además al propio estudiante. Su `403` se devuelve tal cual.
 - Una inscripción cancelada consultada por id responde `404`.
 - El endpoint de resumen está pensado para el servicio de **Reportes**.
-- Las llamadas HTTP reenvían el header `Authorization`, con 3 segundos de tiempo límite.
+- Las llamadas HTTP reenvían el header `Authorization`. El tiempo límite es de 3 segundos por defecto (en producción, 10 s para conectar y 60 s para leer).
 
 ## Autenticación
 
@@ -301,6 +319,25 @@ Dentro del contenedor, `localhost` es el propio contenedor. Usa la IP o el nombr
 ```bash
 curl -H "Authorization: Bearer $TOKEN" http://localhost:8085/api/asistencia/evento/5/resumen
 ```
+
+## Postman
+
+| Archivo en `postman/` | Contenido |
+|---|---|
+| `ms-asistencia.postman_collection.json` | Colección de este servicio |
+| `ms-asistencia-produccion.postman_environment.json` | Ambiente de producción, **sin secretos** |
+
+1. En Postman: **Import** y elige los dos archivos.
+2. Arriba a la derecha, selecciona el ambiente **ms-asistencia Produccion** (si dice *No Environment*, nada funciona).
+3. Pon el secreto del equipo en `jwt_secret` **solo como valor local**; no lo compartas ni lo sincronices. La colección firma un token de prueba de 15 minutos. Si ms-autenticacion te da un access token, ponlo en `token_manual`.
+4. Clic derecho en una carpeta → **Run folder**.
+
+Carpetas: 0. Salud; 1. Consultas (solo lectura); 2. Seguridad y errores (`401`, `404` y `400`); 3. Consultas que dependen de otros servicios (fallan mientras falte Inscripciones); 4. MODIFICA DATOS DE PRODUCCION.
+
+- La carpeta **MODIFICA DATOS DE PRODUCCION** está bloqueada mientras `permitir_cambios` sea `no`. Si pones `si`, envía las peticiones una por una: crean, cambian o dan de baja datos reales.
+- El token de prueba usa el rol de la variable `rol` (`ADMIN`). No prueba el inicio de sesión.
+- Antes de subir cambios a la colección, revisa que el ambiente no tenga el secreto ni tokens.
+- Para correr en local, cambia `asistencia_url` por `http://localhost:8085`.
 
 ## Despliegue
 
