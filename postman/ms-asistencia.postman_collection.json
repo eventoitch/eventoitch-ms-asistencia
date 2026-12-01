@@ -1,0 +1,430 @@
+{
+  "info": {
+    "_postman_id": "5beace20-7b07-4313-806d-4161d13867ea",
+    "name": "EventoITCH - ms-asistencia",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
+    "description": "Importa tambien el ambiente 'ms-asistencia Produccion' y pon jwt_secret (o token_manual) solo como valor local."
+  },
+  "auth": {
+    "type": "bearer",
+    "bearer": [
+      {
+        "key": "token",
+        "value": "{{token}}",
+        "type": "string"
+      }
+    ]
+  },
+  "event": [
+    {
+      "listen": "prerequest",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "const dia = (n) => new Date(Date.now() + n * 86400000).toISOString().slice(0, 10);",
+          "pm.variables.set(\"fecha_inicio\", dia(30));",
+          "pm.variables.set(\"fecha_fin\", dia(31));",
+          "",
+          "const manual = pm.environment.get(\"token_manual\");",
+          "const secreto = pm.environment.get(\"jwt_secret\");",
+          "if (manual) {",
+          "    pm.variables.set(\"token\", manual);",
+          "} else if (secreto) {",
+          "    const CryptoJS = require(\"crypto-js\");",
+          "    const b64 = (w) => CryptoJS.enc.Base64.stringify(w).replace(/=+$/, \"\").replace(/\\+/g, \"-\").replace(/\\//g, \"_\");",
+          "    const parte = (o) => b64(CryptoJS.enc.Utf8.parse(JSON.stringify(o)));",
+          "    const ahora = Math.floor(Date.now() / 1000);",
+          "    const base = parte({ alg: \"HS256\", typ: \"JWT\" }) + \".\" + parte({",
+          "        sub: \"prueba@local\", usuarioId: 1, rol: pm.environment.get(\"rol\") || \"ADMIN\",",
+          "        tipo: \"ACCESS\", iat: ahora, exp: ahora + 900 });",
+          "    pm.variables.set(\"token\", base + \".\" + b64(CryptoJS.HmacSHA256(base, secreto)));",
+          "} else {",
+          "    pm.variables.set(\"token\", \"\");",
+          "}"
+        ]
+      }
+    }
+  ],
+  "variable": [
+    {
+      "key": "evento_asistencia_id",
+      "value": "1"
+    },
+    {
+      "key": "asistencia_id",
+      "value": "1"
+    },
+    {
+      "key": "estudiante_id",
+      "value": "1"
+    },
+    {
+      "key": "inscripcion_id",
+      "value": "1"
+    },
+    {
+      "key": "codigo_qr",
+      "value": ""
+    },
+    {
+      "key": "asistencia_prueba_id",
+      "value": "999999999"
+    }
+  ],
+  "item": [
+    {
+      "name": "0. Salud (correr primero: despierta los servicios)",
+      "item": [
+        {
+          "name": "Asistencia - health",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{asistencia_url}}/actuator/health",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Responde 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"Estado UP\", () => pm.expect(pm.response.json().status).to.eql(\"UP\"));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "1. Consultas (solo lectura)",
+      "item": [
+        {
+          "name": "Asistencia",
+          "item": [
+            {
+              "name": "Asistencias de un evento",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": "{{asistencia_url}}/api/asistencia/evento/{{evento_asistencia_id}}"
+              },
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Responde 200\", () => pm.response.to.have.status(200));",
+                      "if (pm.response.code === 200) { const l = pm.response.json(); if (l.length) pm.collectionVariables.set(\"asistencia_id\", l[0].idAsistencia); }"
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "name": "Asistencia por id",
+              "request": {
+                "method": "GET",
+                "header": [],
+                "url": "{{asistencia_url}}/api/asistencia/{{asistencia_id}}"
+              },
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Responde 200\", () => pm.response.to.have.status(200));"
+                    ]
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "2. Seguridad y errores (no cambian datos)",
+      "item": [
+        {
+          "name": "Asistencia sin token: 401",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{asistencia_url}}/api/asistencia/evento/1",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Responde 401\", () => pm.response.to.have.status(401));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Asistencia inexistente: 404",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{asistencia_url}}/api/asistencia/999999999"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Responde 404\", () => pm.response.to.have.status(404));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Asistencia vacia: 400",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{asistencia_url}}/api/asistencia/registrar",
+            "description": "La validacion rechaza el cuerpo antes de guardar.",
+            "body": {
+              "mode": "raw",
+              "raw": "{}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Responde 400\", () => pm.response.to.have.status(400));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "3. Consultas que dependen de otros servicios",
+      "description": "Solo lectura. Fallan mientras Inscripciones (y los demas servicios que consulten) no tengan URL real.",
+      "item": [
+        {
+          "name": "Resumen de asistencia de un evento",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{asistencia_url}}/api/asistencia/evento/{{evento_asistencia_id}}/resumen"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Responde 200\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Inscritos de un evento",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{asistencia_url}}/api/asistencia/evento/{{evento_asistencia_id}}/inscritos"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Responde 200\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Eventos de un estudiante",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{asistencia_url}}/api/asistencia/estudiante/{{estudiante_id}}"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Responde 200\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "4. MODIFICA DATOS DE PRODUCCION (bloqueada)",
+      "description": "Bloqueada: solo se envia con permitir_cambios = si. PUT y DELETE usan los ids *_prueba_id, que se llenan al crear datos de prueba.",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "if (pm.environment.get(\"permitir_cambios\") !== \"si\") {",
+              "    console.log(\"Omitida: cambia datos. Para enviarla pon permitir_cambios = si en el ambiente.\");",
+              "    pm.variables.set(\"token\", \"bloqueada\");  // respaldo: sin token valido el servidor responde 401",
+              "    pm.execution.skipRequest();",
+              "}"
+            ]
+          }
+        }
+      ],
+      "item": [
+        {
+          "name": "Flujo Asistencia",
+          "item": [
+            {
+              "name": "1a. Registrar con QR",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": "{{asistencia_url}}/api/asistencia/registrar",
+                "description": "Necesita Inscripciones, QR y una programacion del evento HOY. Consume el codigo QR.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"metodoValidacion\": \"QR\",\n  \"codigoHash\": \"{{codigo_qr}}\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Responde 201\", () => pm.response.to.have.status(201));",
+                      "if (pm.response.code === 201) pm.collectionVariables.set(\"asistencia_prueba_id\", pm.response.json().idAsistencia);"
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "name": "1b. Registrar manual",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": "{{asistencia_url}}/api/asistencia/registrar",
+                "description": "Necesita Inscripciones y estar dentro del horario permitido del evento de HOY.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"metodoValidacion\": \"MANUAL\",\n  \"inscripcionId\": {{inscripcion_id}}\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Responde 201\", () => pm.response.to.have.status(201));",
+                      "if (pm.response.code === 201) pm.collectionVariables.set(\"asistencia_prueba_id\", pm.response.json().idAsistencia);"
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "name": "2. Corregir a falta",
+              "request": {
+                "method": "PUT",
+                "header": [],
+                "url": "{{asistencia_url}}/api/asistencia/{{asistencia_prueba_id}}?asistio=false"
+              },
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Responde 200\", () => pm.response.to.have.status(200));"
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "name": "3. Dar de baja registro de prueba",
+              "request": {
+                "method": "DELETE",
+                "header": [],
+                "url": "{{asistencia_url}}/api/asistencia/{{asistencia_prueba_id}}"
+              },
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"Responde 204\", () => pm.response.to.have.status(204));"
+                    ]
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
