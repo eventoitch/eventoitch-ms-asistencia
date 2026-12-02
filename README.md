@@ -16,25 +16,23 @@ La asistencia se guarda **por día**: un evento de 3 días genera hasta 3 regist
 
 | Dato | Valor |
 |---|---|
-| URL | `https://eventoitch-ms-asistencia.onrender.com` |
-| Estado | [`/actuator/health`](https://eventoitch-ms-asistencia.onrender.com/actuator/health) |
-| Plataforma | Render (plan Free) |
-| Docker | **Docker** (`Dockerfile` y `render.yaml`) |
-| Publicación | Render construye la imagen desde GitHub (Blueprint en la rama `main`). |
+| URL | `https://eventoitch-ms-asistencia-85272369394.us-central1.run.app` |
+| Estado | [`/actuator/health`](https://eventoitch-ms-asistencia-85272369394.us-central1.run.app/actuator/health) |
+| Plataforma | Google Cloud Run, región `us-central1`, proyecto `eventoitch` |
+| Docker | **Docker** (`Dockerfile`); imagen en Artifact Registry (`us-central1-docker.pkg.dev/eventoitch/cloud-run-source-deploy`) |
+| Instancias | Mínimo 1 y máximo 1: el servicio no se duerme |
 | Base de datos | TiDB Cloud, `asistenciaITCH`, con usuario propio (solo `SELECT`, `INSERT`, `UPDATE`, `DELETE`) y `DDL_AUTO=validate` |
 | Registro en Eureka | Apagado (`EUREKA_ENABLED=false`): el equipo aún no publica el servidor |
 
-**Comprobado el 30-nov-2026:** `health` responde `UP`, sin token responde `401` y, con un token de prueba firmado con `JWT_SECRET`, las consultas leen la base de datos. No se han probado en producción las operaciones que crean o cambian datos.
+**Comprobado el 1-dic-2026:** `/actuator/health` responde `200` con `UP`. Las pruebas de la app frontend se hacen contra esta URL.
 
 **Pendiente:** Faltan las URL reales de **Inscripciones y QR**: registrar asistencia y calcular avances todavía no funciona en producción. **Constancias** aún espera el formato anterior de `/api/asistencia/estudiante/{id}`.
-
-El servicio se duerme tras 15 minutos sin tráfico; la primera petición puede tardar varios minutos. Antes de una demostración, abre `/actuator/health` con unos minutos de anticipación.
 
 ### URL de los servicios
 
 | Servicio | Variable en este servicio | URL de producción |
 |---|---|---|
-| Asistencia (este servicio) | — | `https://eventoitch-ms-asistencia.onrender.com` |
+| Asistencia (este servicio) | — | `https://eventoitch-ms-asistencia-85272369394.us-central1.run.app` |
 | Eventos | `EVENTOS_URL` | `https://eventoitch-ms-eventos.onrender.com` |
 | Agenda (se consulta a través de Eventos) | — | `https://eventoitch-agenda-bdbzbecrgbakejcn.belgiumcentral-01.azurewebsites.net` |
 | Inscripciones | `INSCRIPCIONES_URL` | _Pendiente_ |

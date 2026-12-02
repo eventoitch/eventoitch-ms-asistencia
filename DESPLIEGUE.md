@@ -1,7 +1,7 @@
 # Despliegue de ms-asistencia
 
-Publicado en **Render** con **Docker**, según la distribución de ejemplo del documento del proyecto:
-https://eventoitch-ms-asistencia.onrender.com
+Publicado en **Google Cloud Run** con **Docker**:
+https://eventoitch-ms-asistencia-85272369394.us-central1.run.app
 
 ## 1. Base de datos
 
