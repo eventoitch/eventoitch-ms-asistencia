@@ -4,6 +4,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.annotation.Order;
+import org.springframework.http.HttpMethod;
 import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
@@ -25,6 +26,7 @@ import java.nio.charset.StandardCharsets;
  * Valida el JWT que emite ms-autenticacion (HS256, secreto compartido JWT_SECRET). Hay dos cadenas:
  * {@code /api/v1/interno/**} solo acepta tokens {@code SERVICIO} y el resto solo tokens {@code ACCESS}.
  * El claim {@code rol} se convierte en la autoridad {@code ROLE_<rol>} para usar {@code hasRole(...)}.
+ * Escribir en {@code /api/asistencia/**} exige rol DOCENTE, ORGANIZADOR, ADMINISTRADOR.
  * Ver eventoitch-docs/guias/validacion-jwt.md.
  */
 @Configuration
@@ -32,6 +34,9 @@ import java.nio.charset.StandardCharsets;
 public class SecurityConfig {
 
     private static final String RUTAS_INTERNAS = "/api/v1/interno/**";
+
+    private static final String RECURSOS = "/api/asistencia/**";
+    private static final String[] PUEDEN_ESCRIBIR = {"DOCENTE", "ORGANIZADOR", "ADMINISTRADOR"};
 
     private final SecretKey clave;
     private final ManejadorErroresSeguridad manejadorErrores;
@@ -66,6 +71,10 @@ public class SecurityConfig {
         return base(http, decoder("ACCESS"))
                 .authorizeHttpRequests(auth -> auth
                         .requestMatchers("/actuator/health/**", "/actuator/info", "/error").permitAll()
+                        .requestMatchers(HttpMethod.POST, RECURSOS).hasAnyRole(PUEDEN_ESCRIBIR)
+                        .requestMatchers(HttpMethod.PUT, RECURSOS).hasAnyRole(PUEDEN_ESCRIBIR)
+                        .requestMatchers(HttpMethod.PATCH, RECURSOS).hasAnyRole(PUEDEN_ESCRIBIR)
+                        .requestMatchers(HttpMethod.DELETE, RECURSOS).hasAnyRole(PUEDEN_ESCRIBIR)
                         .anyRequest().authenticated())
                 .build();
     }
