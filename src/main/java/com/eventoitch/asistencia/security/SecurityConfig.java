@@ -26,7 +26,8 @@ import java.nio.charset.StandardCharsets;
  * Valida el JWT que emite ms-autenticacion (HS256, secreto compartido JWT_SECRET). Hay dos cadenas:
  * {@code /api/v1/interno/**} solo acepta tokens {@code SERVICIO} y el resto solo tokens {@code ACCESS}.
  * El claim {@code rol} se convierte en la autoridad {@code ROLE_<rol>} para usar {@code hasRole(...)}.
- * Escribir en {@code /api/asistencia/**} exige rol DOCENTE, ORGANIZADOR, ADMINISTRADOR.
+ * Escribir en {@code /api/asistencia/**} exige rol DOCENTE, ORGANIZADOR, ADMINISTRADOR; consultar un
+ * registro o los de un evento, tambien.
  * Ver eventoitch-docs/guias/validacion-jwt.md.
  */
 @Configuration
@@ -36,7 +37,8 @@ public class SecurityConfig {
     private static final String RUTAS_INTERNAS = "/api/v1/interno/**";
 
     private static final String RECURSOS = "/api/asistencia/**";
-    private static final String[] PUEDEN_ESCRIBIR = {"DOCENTE", "ORGANIZADOR", "ADMINISTRADOR"};
+    private static final String[] PUEDEN_ESCRIBIR = {"ORGANIZADOR", "ADMINISTRADOR"};
+    private static final String[] PUEDEN_CONSULTAR = {"DOCENTE", "ORGANIZADOR", "ADMINISTRADOR"};
 
     private final SecretKey clave;
     private final ManejadorErroresSeguridad manejadorErrores;
@@ -75,6 +77,9 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.PUT, RECURSOS).hasAnyRole(PUEDEN_ESCRIBIR)
                         .requestMatchers(HttpMethod.PATCH, RECURSOS).hasAnyRole(PUEDEN_ESCRIBIR)
                         .requestMatchers(HttpMethod.DELETE, RECURSOS).hasAnyRole(PUEDEN_ESCRIBIR)
+                        // registros por id y por evento; /estudiante/{id} queda para cualquier sesion
+                        .requestMatchers("/api/asistencia/{idAsistencia}", "/api/asistencia/evento/**")
+                        .hasAnyRole(PUEDEN_CONSULTAR)
                         .anyRequest().authenticated())
                 .build();
     }
