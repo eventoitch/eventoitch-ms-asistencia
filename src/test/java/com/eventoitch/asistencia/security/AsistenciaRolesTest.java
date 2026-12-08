@@ -31,7 +31,7 @@ class AsistenciaRolesTest {
 
     @Test
     void estudianteEInvitadoConsultanPeroNoEscriben() throws Exception {
-        for (String rol : new String[]{"ESTUDIANTE", "INVITADO"}) {
+        for (String rol : new String[]{"ESTUDIANTE", "INVITADO", "DOCENTE"}) {
             mvc.perform(get("/api/asistencia/estudiante/7").with(conRol(rol))).andExpect(status().isOk());
             mvc.perform(delete("/api/asistencia/7").with(conRol(rol))).andExpect(status().isForbidden());
         }
@@ -39,8 +39,22 @@ class AsistenciaRolesTest {
 
     @Test
     void personalDelEventoEscribe() throws Exception {
-        for (String rol : new String[]{"DOCENTE", "ORGANIZADOR", "ADMINISTRADOR"}) {
+        for (String rol : new String[]{"ORGANIZADOR", "ADMINISTRADOR"}) {
             mvc.perform(delete("/api/asistencia/7").with(conRol(rol))).andExpect(status().is2xxSuccessful());
+        }
+    }
+
+    @Test
+    void soloElPersonalConsultaRegistrosPorIdOEvento() throws Exception {
+        for (String ruta : new String[]{"/api/asistencia/7", "/api/asistencia/evento/1",
+                "/api/asistencia/evento/1/resumen", "/api/asistencia/evento/1/inscritos"}) {
+            mvc.perform(get(ruta)).andExpect(status().isUnauthorized());
+            for (String rol : new String[]{"ESTUDIANTE", "INVITADO"}) {
+                mvc.perform(get(ruta).with(conRol(rol))).andExpect(status().isForbidden());
+            }
+            for (String rol : new String[]{"DOCENTE", "ORGANIZADOR", "ADMINISTRADOR"}) {
+                mvc.perform(get(ruta).with(conRol(rol))).andExpect(status().isOk());
+            }
         }
     }
 
